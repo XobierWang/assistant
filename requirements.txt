@@ -1,0 +1,8 @@
+# Core dependencies for V1 desktop loop
+pystray==0.19.5
+PyQt5==5.15.11
+PyQt5-Qt5==5.15.2
+Pillow
+schedule==1.2.2
+playsound==1.2.2
+PyYAML==6.0.2

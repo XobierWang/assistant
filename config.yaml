@@ -1,0 +1,30 @@
+tray_icon_path: assets/tray_icon.png
+tray:
+  icon_path: assets/tray_icon.png
+  half_screen_position: left
+  half_screen_width_ratio: 0.5
+  countdown_threshold_minutes: 10
+schedule:
+  morning_plan_time: 08:30
+  evening_log_time: '21:00'
+random_sound:
+  enabled: true
+  min_interval_minutes: 3
+  max_interval_minutes: 5
+  sound_path: assets/notification.mp3
+  session_duration_minutes: 90
+alert:
+  sound_loop: true
+  window_topmost: true
+  sound_path: assets/alert.mp3
+  max_duration_seconds: 0
+ext_config: {}
+ui:
+  importance_colors:
+    '1': '#7BB7C2'
+    '2': '#4A9FB0'
+    '3': '#2D859A'
+    '4': '#1E647B'
+    '5': '#0F4257'
+  font_size: 13
+  font_family: 微软雅黑

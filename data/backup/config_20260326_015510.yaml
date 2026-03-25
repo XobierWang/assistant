@@ -1,0 +1,34 @@
+# 系统托盘配置（V1.0）
+tray_icon_path: "assets/tray_icon.png"    # 兼容字段：托盘图标文件路径（根级）
+
+# 系统托盘配置（V1.0）
+tray:
+  icon_path: "assets/tray_icon.png"  # 托盘图标文件路径
+  half_screen_position: "left"        # 半屏界面位置：left/right
+  half_screen_width_ratio: 0.5        # 半屏界面宽度占屏幕比例
+  countdown_threshold_minutes: 10     # 倒计时显示阈值（分钟）
+
+# 定时任务配置（V1.0）
+schedule:
+  morning_plan_time: "08:30"          # 早晨日规划弹窗触发时间
+  evening_log_time: "21:00"           # 晚上日志收集弹窗触发时间
+
+# 随机提示音配置（V1.0）
+random_sound:
+  enabled: true                        # 功能开关：true开启/false关闭
+  min_interval_minutes: 30             # 最小间隔时间（分钟）
+  max_interval_minutes: 60             # 最大间隔时间（分钟）
+  sound_path: "assets/notification.mp3" # 提示音文件路径
+
+# 提醒模块配置（V1.0）
+alert:
+  sound_loop: true                     # 提示音是否循环播放，直到用户确认
+  window_topmost: true                 # 弹窗是否始终置顶
+  sound_path: "assets/alert.mp3"       # 提醒音文件路径（未配置时默认使用该路径）
+  max_duration_seconds: 0              # 提醒音最长持续秒数，0表示直到用户确认
+
+# ------------------------------
+# 扩展功能配置预留区
+# 后续新增功能的配置，全部写在下方，不改动上方原有配置
+# ------------------------------
+ext_config: {}
