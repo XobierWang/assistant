@@ -16,6 +16,7 @@ from PyQt5.QtWidgets import (
     QFormLayout,
     QFrame,
     QFontComboBox,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -24,6 +25,7 @@ from PyQt5.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSlider,
     QSpinBox,
     QTextEdit,
     QVBoxLayout,
@@ -33,14 +35,18 @@ from PyQt5.QtWidgets import (
 from src.sound import play_once
 from src.storage import (
     append_runtime_log,
+    end_random_session,
     list_recent_log_dates,
     list_recent_plan_dates,
+    list_recent_session_stat_dates,
     load_log_for_date,
     load_plan_for_date,
+    load_session_stats_for_date,
     overwrite_today_plan_tasks,
     save_config,
     save_log,
     save_plan,
+    start_random_session,
 )
 
 
@@ -50,6 +56,24 @@ def _now_text() -> str:
 
 def _today_text() -> str:
     return datetime.now().strftime("%Y-%m-%d")
+
+
+def _format_seconds_as_hhmmss(seconds: int | None) -> str:
+    if not isinstance(seconds, int) or seconds < 0:
+        return "--:--:--"
+    hours, rem = divmod(seconds, 3600)
+    minutes, secs = divmod(rem, 60)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+
+
+def _format_seconds_as_human(seconds: int | None) -> str:
+    if not isinstance(seconds, int) or seconds < 0:
+        return "0min"
+    total_minutes = int(round(seconds / 60))
+    hours, minutes = divmod(total_minutes, 60)
+    if hours <= 0:
+        return f"{minutes}min"
+    return f"{hours}h{minutes:02d}min"
 
 
 def _build_plan_payload(content: str) -> dict:
@@ -114,43 +138,126 @@ def _normalize_importance_colors(raw: dict | None) -> dict[int, str]:
     return normalized
 
 
-def _theme_presets() -> dict[str, dict]:
-    """主题预设：一键切换整套颜色 + 字号。"""
+def _theme_palettes() -> dict[str, dict]:
+    """主题色板：每套都包含浅色/深色 token 与重要度配色。"""
     return {
-        "high_contrast": {
-            "name": "高对比",
-            "font_size": 14,
-            "importance_colors": {
-                1: "#99E2D0",
-                2: "#4FD6B8",
-                3: "#1EC0A2",
-                4: "#0B9A8C",
-                5: "#005F66",
+        "sky_blue": {
+            "name": "浅蓝",
+            "importance": {1: "#A8D1F5", 2: "#79B7EA", 3: "#4A9CDE", 4: "#2C82CC", 5: "#1D67AE"},
+            "light": {
+                "bg": "#EEF3FA",
+                "card": "#FFFFFF",
+                "text": "#2E4057",
+                "subtext": "#6C7F96",
+                "border": "#D6E3F0",
+                "primary": "#2F8FD8",
+                "primary_hover": "#247EC4",
+                "input_bg": "#F8FBFF",
+                "chip_bg": "#EAF3FB",
+            },
+            "dark": {
+                "bg": "#1D2632",
+                "card": "#263444",
+                "text": "#E3ECF6",
+                "subtext": "#A9BACE",
+                "border": "#3A4B60",
+                "primary": "#4C9FE0",
+                "primary_hover": "#3E90D2",
+                "input_bg": "#2D3C4D",
+                "chip_bg": "#334457",
             },
         },
-        "eye_care": {
-            "name": "护眼",
-            "font_size": 13,
-            "importance_colors": {
-                1: "#A7E3D3",
-                2: "#7DD8C4",
-                3: "#4FC9B4",
-                4: "#2BAF9E",
-                5: "#1D8B84",
+        "mint_green": {
+            "name": "青绿",
+            "importance": {1: "#9EE6D8", 2: "#6ED9C4", 3: "#3DCDB1", 4: "#23B79C", 5: "#148A77"},
+            "light": {
+                "bg": "#EEF9F5",
+                "card": "#FFFFFF",
+                "text": "#264C45",
+                "subtext": "#6F948B",
+                "border": "#D2EDE5",
+                "primary": "#31B496",
+                "primary_hover": "#25A286",
+                "input_bg": "#F7FFFC",
+                "chip_bg": "#E6F7F2",
+            },
+            "dark": {
+                "bg": "#1F2E2B",
+                "card": "#273A36",
+                "text": "#E2F1ED",
+                "subtext": "#A8C5BE",
+                "border": "#3A5650",
+                "primary": "#44C0A5",
+                "primary_hover": "#33AF95",
+                "input_bg": "#2E433E",
+                "chip_bg": "#344B46",
             },
         },
-        "dark": {
-            "name": "深色",
-            "font_size": 13,
-            "importance_colors": {
-                1: "#7BB7C2",
-                2: "#4A9FB0",
-                3: "#2D859A",
-                4: "#1E647B",
-                5: "#0F4257",
+        "lavender": {
+            "name": "紫灰",
+            "importance": {1: "#CABFE8", 2: "#B19AD8", 3: "#9777C6", 4: "#805DB4", 5: "#62448F"},
+            "light": {
+                "bg": "#F3F1FA",
+                "card": "#FFFFFF",
+                "text": "#3E3657",
+                "subtext": "#7A7398",
+                "border": "#E0DCF0",
+                "primary": "#7E67C2",
+                "primary_hover": "#6D56B2",
+                "input_bg": "#FAF9FF",
+                "chip_bg": "#EEEAF8",
+            },
+            "dark": {
+                "bg": "#252235",
+                "card": "#302C45",
+                "text": "#EBE7F8",
+                "subtext": "#B6ADD4",
+                "border": "#454061",
+                "primary": "#9279D4",
+                "primary_hover": "#846BC8",
+                "input_bg": "#373351",
+                "chip_bg": "#3F3A5B",
+            },
+        },
+        "sand_beige": {
+            "name": "米棕",
+            "importance": {1: "#E8D7BF", 2: "#D9BE9C", 3: "#C8A47B", 4: "#B2875D", 5: "#8E6743"},
+            "light": {
+                "bg": "#F8F4EE",
+                "card": "#FFFFFF",
+                "text": "#4D3F35",
+                "subtext": "#8A7A6E",
+                "border": "#E8DDD1",
+                "primary": "#B8895F",
+                "primary_hover": "#A6774E",
+                "input_bg": "#FFFDF9",
+                "chip_bg": "#F6EFE6",
+            },
+            "dark": {
+                "bg": "#2D2621",
+                "card": "#3A302A",
+                "text": "#F2E8DE",
+                "subtext": "#C5B3A2",
+                "border": "#55463D",
+                "primary": "#CA9A6F",
+                "primary_hover": "#B9875E",
+                "input_bg": "#43372F",
+                "chip_bg": "#4A3D34",
             },
         },
     }
+
+
+def _resolve_theme_mode(configured_mode: str) -> str:
+    mode = configured_mode if configured_mode in {"auto", "light", "dark"} else "light"
+    if mode != "auto":
+        return mode
+
+    app = QApplication.instance()
+    if app is None:
+        return "light"
+    window_color = app.palette().window().color()
+    return "dark" if window_color.lightness() < 128 else "light"
 
 
 class PlanDialog(QDialog):
@@ -370,75 +477,165 @@ class PlanHistoryDialog(QDialog):
 
 
 class AppearanceSettingsDialog(QDialog):
-    """外观设置弹窗：颜色、字体、字号、主题预设。"""
+    """外观设置弹窗：主题模式、色板、字体与缩放。"""
 
     def __init__(self, window: "MainWindow") -> None:
         super().__init__(window)
         self._window = window
+        self._palette_buttons: dict[str, QPushButton] = {}
         self.setWindowTitle("外观设置")
         self.setModal(True)
-        self.resize(760, 420)
+        self.resize(920, 620)
         self._build_ui()
+        self._sync_from_config()
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout()
-        layout.addWidget(QLabel("主题预设（整套颜色 + 字号）"))
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(14)
 
-        preset_row = QHBoxLayout()
-        high_contrast_btn = QPushButton("高对比")
-        high_contrast_btn.clicked.connect(lambda: self._apply_theme("high_contrast"))
-        eye_care_btn = QPushButton("护眼")
-        eye_care_btn.clicked.connect(lambda: self._apply_theme("eye_care"))
-        dark_btn = QPushButton("深色")
-        dark_btn.clicked.connect(lambda: self._apply_theme("dark"))
-        preset_row.addWidget(high_contrast_btn)
-        preset_row.addWidget(eye_care_btn)
-        preset_row.addWidget(dark_btn)
-        layout.addLayout(preset_row)
+        title = QLabel("主题")
+        title.setStyleSheet("font-size: 28px; font-weight: 700;")
+        layout.addWidget(title)
 
-        layout.addWidget(QLabel("重要度颜色"))
+        # 主题模式
+        mode_label = QLabel("主题模式")
+        mode_label.setStyleSheet("font-size: 18px; font-weight: 600;")
+        layout.addWidget(mode_label)
+        mode_row = QHBoxLayout()
+        self.mode_auto_button = QPushButton("自动")
+        self.mode_light_button = QPushButton("浅色")
+        self.mode_dark_button = QPushButton("深色")
+        self.mode_auto_button.clicked.connect(lambda: self._set_mode("auto"))
+        self.mode_light_button.clicked.connect(lambda: self._set_mode("light"))
+        self.mode_dark_button.clicked.connect(lambda: self._set_mode("dark"))
+        mode_row.addWidget(self.mode_auto_button)
+        mode_row.addWidget(self.mode_light_button)
+        mode_row.addWidget(self.mode_dark_button)
+        layout.addLayout(mode_row)
+
+        # 主题色板
+        palette_label = QLabel("主题色彩")
+        palette_label.setStyleSheet("font-size: 18px; font-weight: 600;")
+        layout.addWidget(palette_label)
+        palette_row = QHBoxLayout()
+        for key, meta in _theme_palettes().items():
+            button = QPushButton(meta["name"])
+            button.setFixedSize(120, 58)
+            button.clicked.connect(lambda _, k=key: self._set_palette(k))
+            self._palette_buttons[key] = button
+            palette_row.addWidget(button)
+        layout.addLayout(palette_row)
+
+        # 重要度颜色自定义
+        custom_color_label = QLabel("重要度颜色")
+        custom_color_label.setStyleSheet("font-size: 18px; font-weight: 600;")
+        layout.addWidget(custom_color_label)
         color_row = QHBoxLayout()
         self.color_level_combo = QComboBox()
         self.color_level_combo.addItems(["重要度1", "重要度2", "重要度3", "重要度4", "重要度5"])
         choose_color_button = QPushButton("修改该级颜色")
         choose_color_button.clicked.connect(self._on_choose_importance_color)
-        reset_colors_button = QPushButton("恢复默认配色")
+        reset_colors_button = QPushButton("恢复该主题默认重要度")
         reset_colors_button.clicked.connect(self._on_reset_importance_colors)
         color_row.addWidget(self.color_level_combo)
         color_row.addWidget(choose_color_button)
         color_row.addWidget(reset_colors_button)
         layout.addLayout(color_row)
 
-        layout.addWidget(QLabel("字体与字号"))
+        # 深色增强
+        self.pure_black_checkbox = QCheckBox("纯黑模式（仅深色模式生效）")
+        self.pure_black_checkbox.toggled.connect(self._on_pure_black_toggled)
+        layout.addWidget(self.pure_black_checkbox)
+
+        # 字体与文本缩放
+        font_label = QLabel("字体与文本缩放")
+        font_label.setStyleSheet("font-size: 18px; font-weight: 600;")
+        layout.addWidget(font_label)
         font_row = QHBoxLayout()
         self.font_family_combo = QFontComboBox()
-        self.font_size_spin = QSpinBox()
-        self.font_size_spin.setRange(10, 30)
-        ui_cfg = self._window._config.get("ui", {})
-        self.font_size_spin.setValue(int(ui_cfg.get("font_size", 12)))
-        family = str(ui_cfg.get("font_family", "")).strip()
-        if family:
-            self.font_family_combo.setCurrentFont(QFont(family))
-        apply_font_button = QPushButton("应用字体与字号")
-        apply_font_button.clicked.connect(self._on_apply_font_settings)
-        font_row.addWidget(self.font_family_combo)
-        font_row.addWidget(self.font_size_spin)
-        font_row.addWidget(apply_font_button)
+        self.font_family_combo.currentFontChanged.connect(self._on_apply_font_settings)
+        self.scale_slider = QSlider(Qt.Horizontal)
+        self.scale_slider.setRange(90, 130)
+        self.scale_slider.setSingleStep(5)
+        self.scale_slider.valueChanged.connect(self._on_scale_changed)
+        self.scale_value_label = QLabel("100%")
+        font_row.addWidget(self.font_family_combo, 2)
+        font_row.addWidget(self.scale_slider, 3)
+        font_row.addWidget(self.scale_value_label, 1)
         layout.addLayout(font_row)
 
         self.setLayout(layout)
 
-    def _apply_theme(self, theme_key: str) -> None:
-        presets = _theme_presets()
-        preset = presets.get(theme_key)
-        if preset is None:
+    def _sync_from_config(self) -> None:
+        ui_cfg = self._window._config.setdefault("ui", {})
+        mode = str(ui_cfg.get("mode", "light"))
+        palette_key = str(ui_cfg.get("palette", "sky_blue"))
+        scale = int(ui_cfg.get("font_scale", 100))
+        pure_black = bool(ui_cfg.get("pure_black", False))
+        family = str(ui_cfg.get("font_family", "")).strip()
+
+        self.scale_slider.blockSignals(True)
+        self.font_family_combo.blockSignals(True)
+        self.pure_black_checkbox.blockSignals(True)
+        self._mark_mode_button(mode)
+        self._mark_palette_button(palette_key)
+        self.scale_slider.setValue(max(90, min(130, scale)))
+        self.scale_value_label.setText(f"{self.scale_slider.value()}%")
+        self.pure_black_checkbox.setChecked(pure_black)
+        if family:
+            self.font_family_combo.setCurrentFont(QFont(family))
+        self.scale_slider.blockSignals(False)
+        self.font_family_combo.blockSignals(False)
+        self.pure_black_checkbox.blockSignals(False)
+
+    def _mark_mode_button(self, mode: str) -> None:
+        active_mode = mode if mode in {"auto", "light", "dark"} else "light"
+        button_map = {
+            "auto": self.mode_auto_button,
+            "light": self.mode_light_button,
+            "dark": self.mode_dark_button,
+        }
+        for key, button in button_map.items():
+            if key == active_mode:
+                button.setStyleSheet("background: #8EC4EC; color: #0E4D79; border: 1px solid #2B7DB6; border-radius: 12px;")
+            else:
+                button.setStyleSheet("")
+
+    def _mark_palette_button(self, palette_key: str) -> None:
+        palettes = _theme_palettes()
+        for key, button in self._palette_buttons.items():
+            meta = palettes[key]
+            swatch = meta["light"]["primary"]
+            if key == palette_key:
+                button.setStyleSheet(
+                    f"background: {swatch}; color: white; border: 2px solid #0F4B79; border-radius: 14px; font-weight: 700;"
+                )
+            else:
+                button.setStyleSheet(
+                    f"background: {swatch}; color: white; border: 1px solid #D0D7E2; border-radius: 14px;"
+                )
+
+    def _set_mode(self, mode: str) -> None:
+        ui_cfg = self._window._config.setdefault("ui", {})
+        ui_cfg["mode"] = mode
+        self._mark_mode_button(mode)
+        self._window.apply_ui_preferences(save=True)
+        mode_text = {"auto": "自动", "light": "浅色", "dark": "深色"}.get(mode, mode)
+        self._window._set_status(f"主题模式已切换为：{mode_text}")
+
+    def _set_palette(self, palette_key: str) -> None:
+        if palette_key not in _theme_palettes():
             return
         ui_cfg = self._window._config.setdefault("ui", {})
-        ui_cfg["font_size"] = int(preset["font_size"])
-        ui_cfg["importance_colors"] = {str(k): v for k, v in preset["importance_colors"].items()}
-        self.font_size_spin.setValue(int(preset["font_size"]))
+        ui_cfg["palette"] = palette_key
+        # 换主题时同步一套默认重要度颜色，保证配色统一。
+        ui_cfg["importance_colors"] = {
+            str(k): v for k, v in _theme_palettes()[palette_key]["importance"].items()
+        }
+        self._mark_palette_button(palette_key)
         self._window.apply_ui_preferences(save=True)
-        self._window._set_status(f"已应用主题：{preset['name']}")
+        self._window._set_status(f"主题色板已切换为：{_theme_palettes()[palette_key]['name']}")
 
     def _on_choose_importance_color(self) -> None:
         level = self.color_level_combo.currentIndex() + 1
@@ -456,16 +653,27 @@ class AppearanceSettingsDialog(QDialog):
 
     def _on_reset_importance_colors(self) -> None:
         ui_cfg = self._window._config.setdefault("ui", {})
-        ui_cfg["importance_colors"] = {str(k): v for k, v in _default_importance_colors().items()}
+        palette_key = str(ui_cfg.get("palette", "sky_blue"))
+        importance = _theme_palettes().get(palette_key, _theme_palettes()["sky_blue"])["importance"]
+        ui_cfg["importance_colors"] = {str(k): v for k, v in importance.items()}
         self._window.apply_ui_preferences(save=True)
-        self._window._set_status("已恢复默认重要度配色。")
+        self._window._set_status("已恢复当前主题默认重要度配色。")
 
-    def _on_apply_font_settings(self) -> None:
+    def _on_scale_changed(self, value: int) -> None:
+        self.scale_value_label.setText(f"{value}%")
+        self._on_apply_font_settings()
+
+    def _on_pure_black_toggled(self, checked: bool) -> None:
         ui_cfg = self._window._config.setdefault("ui", {})
-        ui_cfg["font_size"] = self.font_size_spin.value()
+        ui_cfg["pure_black"] = checked
+        self._window.apply_ui_preferences(save=True)
+
+    def _on_apply_font_settings(self, *_args) -> None:
+        ui_cfg = self._window._config.setdefault("ui", {})
+        ui_cfg["font_scale"] = self.scale_slider.value()
         ui_cfg["font_family"] = self.font_family_combo.currentFont().family()
         self._window.apply_ui_preferences(save=True)
-        self._window._set_status("字体与字号已应用。")
+        self._window._set_status("字体与文本缩放已应用。")
 
 
 class AlertConfirmDialog(QDialog):
@@ -506,32 +714,295 @@ class AlertConfirmDialog(QDialog):
         event.ignore()
 
 
+class SessionStatsHistoryDialog(QDialog):
+    """会话统计历史窗口：按日期查看当日汇总与会话明细。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("倒计时会话历史")
+        self.setModal(True)
+        self.resize(980, 760)
+        self._build_ui()
+        self._refresh_history()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout()
+        desc = QLabel("点击左侧日期查看当日会话次数、总时长与会话明细。")
+        desc.setStyleSheet("color: #4E5969;")
+        layout.addWidget(desc)
+
+        self.history_date_list = QListWidget()
+        self.history_date_list.itemClicked.connect(self._on_date_clicked)
+        self.history_detail_preview = QTextEdit()
+        self.history_detail_preview.setReadOnly(True)
+        self.history_detail_preview.setMinimumHeight(520)
+        self.history_detail_preview.setPlaceholderText("点击左侧日期查看会话统计详情")
+
+        row = QHBoxLayout()
+        row.addWidget(self.history_date_list, 1)
+        row.addWidget(self.history_detail_preview, 3)
+        layout.addLayout(row)
+        self.setLayout(layout)
+
+    def _refresh_history(self) -> None:
+        self.history_date_list.clear()
+        for date_text in list_recent_session_stat_dates(limit=90):
+            self.history_date_list.addItem(QListWidgetItem(date_text))
+
+        if self.history_date_list.count() > 0:
+            self.history_date_list.setCurrentRow(0)
+            self._on_date_clicked(self.history_date_list.item(0))
+
+    def _on_date_clicked(self, item: QListWidgetItem) -> None:
+        date_text = item.text().strip()
+        doc = load_session_stats_for_date(date_text)
+        if not doc:
+            self.history_detail_preview.setPlainText("暂无数据。")
+            return
+
+        summary = doc.get("summary") if isinstance(doc.get("summary"), dict) else {}
+        sessions = doc.get("sessions") if isinstance(doc.get("sessions"), list) else []
+        target_minutes = int(summary.get("target_minutes", 0) or 0)
+        target_text = f"{target_minutes}min" if target_minutes > 0 else "未设置"
+        lines = [
+            f"日期：{date_text}",
+            f"目标时长：{target_text}",
+            f"会话次数：{summary.get('session_count', 0)}",
+            f"总计时长：{_format_seconds_as_hhmmss(summary.get('total_elapsed_seconds'))}",
+            f"平均每次：{_format_seconds_as_hhmmss(summary.get('avg_elapsed_seconds'))}",
+            f"完成率：{round(float(summary.get('completion_rate', 0.0)) * 100, 1)}%",
+            f"最近结束：{summary.get('last_end_time', '--')}",
+            "",
+            "会话明细：",
+        ]
+        if not sessions:
+            lines.append("（无会话）")
+        else:
+            for index, session in enumerate(sessions, start=1):
+                if not isinstance(session, dict):
+                    continue
+                start_time = str(session.get("start_time", "--"))
+                end_time = str(session.get("end_time", "--")).strip() or "--"
+                elapsed_text = _format_seconds_as_hhmmss(session.get("elapsed_seconds"))
+                end_reason = str(session.get("end_reason", "unknown"))
+                lines.append(
+                    f"{index}. {start_time} -> {end_time} | 时长 {elapsed_text} | 结束原因 {end_reason}"
+                )
+        self.history_detail_preview.setPlainText("\n".join(lines))
+
+
+class SessionStatsPanelDialog(QDialog):
+    """会话统计轻量面板：展示今日会话汇总并可跳转历史窗口。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("今日倒计时会话统计")
+        self.setModal(True)
+        self.resize(520, 420)
+        self._build_ui()
+        self._refresh_today_stats()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout()
+        self.summary_label = QLabel("加载中...")
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setStyleSheet("font-size: 14px;")
+        layout.addWidget(self.summary_label)
+
+        layout.addWidget(QLabel("今日会话记录（最多展示 8 条）："))
+        self.recent_sessions_preview = QTextEdit()
+        self.recent_sessions_preview.setReadOnly(True)
+        self.recent_sessions_preview.setMinimumHeight(220)
+        layout.addWidget(self.recent_sessions_preview)
+
+        button_row = QHBoxLayout()
+        refresh_button = QPushButton("刷新")
+        refresh_button.clicked.connect(self._refresh_today_stats)
+        history_button = QPushButton("查看历史")
+        history_button.clicked.connect(self._open_history_dialog)
+        button_row.addWidget(refresh_button)
+        button_row.addWidget(history_button)
+        layout.addLayout(button_row)
+        self.setLayout(layout)
+
+    def _refresh_today_stats(self) -> None:
+        today = _today_text()
+        doc = load_session_stats_for_date(today)
+        if not doc:
+            self.summary_label.setText("今日暂无会话记录。\n会话次数：0\n总计时长：00:00:00")
+            self.recent_sessions_preview.setPlainText("（无会话）")
+            return
+
+        summary = doc.get("summary") if isinstance(doc.get("summary"), dict) else {}
+        sessions = doc.get("sessions") if isinstance(doc.get("sessions"), list) else []
+        target_minutes = int(summary.get("target_minutes", 0) or 0)
+        target_text = f"{target_minutes}min" if target_minutes > 0 else "未设置"
+        summary_text = (
+            f"日期：{today}\n"
+            f"目标时长：{target_text}\n"
+            f"会话次数：{summary.get('session_count', 0)}\n"
+            f"平均每次：{_format_seconds_as_human(summary.get('avg_elapsed_seconds'))}\n"
+            f"总计时长：{_format_seconds_as_human(summary.get('total_elapsed_seconds'))}"
+        )
+        self.summary_label.setText(summary_text)
+
+        lines: list[str] = []
+        recent_sessions = sessions[-8:] if len(sessions) > 8 else sessions
+        for index, session in enumerate(recent_sessions, start=1):
+            if not isinstance(session, dict):
+                continue
+            elapsed_text = _format_seconds_as_hhmmss(session.get("elapsed_seconds"))
+            start_time = str(session.get("start_time", "--"))
+            end_time = str(session.get("end_time", "--")).strip() or "--"
+            end_reason = str(session.get("end_reason", "unknown"))
+            lines.append(
+                f"{index}. {start_time} -> {end_time} | {elapsed_text} | {end_reason}"
+            )
+        if not lines:
+            lines.append("（无会话）")
+        self.recent_sessions_preview.setPlainText("\n".join(lines))
+
+    def _open_history_dialog(self) -> None:
+        dialog = SessionStatsHistoryDialog(self)
+        dialog.exec_()
+
+
 class MiniTimerWidget(QWidget):
     """隐藏主界面后的悬浮小图标（可拖动、可恢复主界面）。"""
 
-    def __init__(self, on_restore: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        on_restore: Callable[[], None],
+        on_toggle_pause: Callable[[], None],
+        on_open_stats: Callable[[], None],
+    ) -> None:
         super().__init__()
         self._on_restore = on_restore
+        self._on_toggle_pause = on_toggle_pause
+        self._on_open_stats = on_open_stats
         self._dragging = False
         self._drag_position = QPoint()
         self._press_pos = QPoint()
 
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
-        self.setFixedSize(160, 56)
-        self.setStyleSheet("background-color: #165DFF; border-radius: 10px; color: white;")
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setFixedSize(198, 92)
+
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(24)
+        shadow.setOffset(0, 10)
+        shadow.setColor(QColor(20, 33, 61, 55))
 
         layout = QVBoxLayout()
-        layout.setContentsMargins(8, 6, 8, 6)
-        title = QLabel("提醒状态")
-        title.setStyleSheet("font-size: 12px; font-weight: bold; color: white;")
+        layout.setContentsMargins(8, 8, 8, 8)
+        self.card = QFrame()
+        self.card.setObjectName("miniCard")
+        self.card.setGraphicsEffect(shadow)
+        card_layout = QVBoxLayout()
+        card_layout.setContentsMargins(12, 10, 12, 10)
+        card_layout.setSpacing(4)
+        title_row = QHBoxLayout()
+        self.indicator = QLabel("●")
+        self.indicator.setObjectName("miniIndicator")
+        self.title_label = QLabel("提醒助手")
+        self.title_label.setObjectName("miniTitle")
+        self.stats_button = QPushButton("⏱")
+        self.stats_button.setObjectName("statsButtonMini")
+        self.stats_button.setToolTip("查看今日会话统计")
+        self.stats_button.setFixedSize(28, 24)
+        self.stats_button.clicked.connect(self._on_open_stats)
+        self.pause_button = QPushButton("▲")
+        self.pause_button.setObjectName("pauseButtonMini")
+        self.pause_button.setToolTip("暂停/继续语音提醒")
+        self.pause_button.setFixedSize(28, 24)
+        self.pause_button.clicked.connect(self._on_toggle_pause)
+        title_row.addWidget(self.indicator)
+        title_row.addWidget(self.title_label)
+        title_row.addStretch(1)
+        title_row.addWidget(self.stats_button)
+        title_row.addWidget(self.pause_button)
         self.countdown_label = QLabel("--:--:--")
-        self.countdown_label.setStyleSheet("font-size: 14px; color: white;")
-        layout.addWidget(title)
-        layout.addWidget(self.countdown_label)
+        self.countdown_label.setObjectName("miniCountdown")
+        self.subtitle_label = QLabel("点击卡片恢复主界面")
+        self.subtitle_label.setObjectName("miniSubtext")
+        card_layout.addLayout(title_row)
+        card_layout.addWidget(self.countdown_label)
+        card_layout.addWidget(self.subtitle_label)
+        self.card.setLayout(card_layout)
+        layout.addWidget(self.card)
         self.setLayout(layout)
 
     def update_countdown(self, text: str) -> None:
         self.countdown_label.setText(text)
+        self.subtitle_label.setText("当前已暂停" if text == "已暂停" else "点击卡片恢复主界面")
+
+    def set_pause_state(self, paused: bool) -> None:
+        self.pause_button.setText("▶" if paused else "▲")
+        self.pause_button.setToolTip("继续语音提醒" if paused else "暂停语音提醒")
+
+    def apply_theme(self, palette: dict[str, str], mode: str, font: QFont) -> None:
+        """让悬浮卡片与当前主题保持一致。"""
+        self.setFont(font)
+        is_dark = mode == "dark"
+        card_bg = palette["card"]
+        border = palette["border"]
+        text = palette["text"]
+        subtext = palette["subtext"]
+        primary = palette["primary"]
+        pause_bg = "#E75B56" if not is_dark else "#D95C57"
+        pause_hover = "#D94843" if not is_dark else "#C74A45"
+        self.card.setStyleSheet(
+            f"""
+QFrame#miniCard {{
+    background: {card_bg};
+    border: 1px solid {border};
+    border-radius: 18px;
+}}
+QLabel#miniTitle {{
+    color: {text};
+    font-size: 12px;
+    font-weight: 700;
+}}
+QLabel#miniIndicator {{
+    color: {primary};
+    font-size: 12px;
+    font-weight: 700;
+}}
+QLabel#miniCountdown {{
+    color: {text};
+    font-size: 20px;
+    font-weight: 700;
+}}
+QLabel#miniSubtext {{
+    color: {subtext};
+    font-size: 11px;
+}}
+QPushButton#pauseButtonMini {{
+    background: {pause_bg};
+    color: white;
+    border: none;
+    border-radius: 8px;
+    padding: 0 4px;
+    font-size: 11px;
+    font-weight: 700;
+}}
+QPushButton#pauseButtonMini:hover {{
+    background: {pause_hover};
+}}
+QPushButton#statsButtonMini {{
+    background: {palette["primary"]};
+    color: white;
+    border: none;
+    border-radius: 8px;
+    padding: 0 4px;
+    font-size: 11px;
+    font-weight: 700;
+}}
+QPushButton#statsButtonMini:hover {{
+    background: {palette["primary_hover"]};
+}}
+"""
+        )
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.LeftButton:
@@ -571,6 +1042,10 @@ class MainWindow(QMainWindow):
         self._dragging = False
         self._drag_position = QPoint()
         ui_cfg = self._config.setdefault("ui", {})
+        ui_cfg.setdefault("mode", "light")
+        ui_cfg.setdefault("palette", "sky_blue")
+        ui_cfg.setdefault("font_scale", 100)
+        ui_cfg.setdefault("pure_black", False)
         self._importance_colors = _normalize_importance_colors(ui_cfg.get("importance_colors"))
         self.setWindowTitle("今日规划")
         self._apply_window_style()
@@ -586,27 +1061,33 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         """搭建主界面控件。"""
         central = QWidget()
+        central.setObjectName("root")
         self.setCentralWidget(central)
 
         layout = QVBoxLayout()
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(12)
         title_row = QHBoxLayout()
         title_label = QLabel("今日规划")
-        title_label.setStyleSheet("font-size: 20px; font-weight: bold;")
+        self.pause_voice_button = QPushButton("🔺语音暂停")
+        self.pause_voice_button.setObjectName("pauseButton")
+        self.pause_voice_button.clicked.connect(self._on_toggle_voice_pause)
         hide_button = QPushButton("隐藏")
         hide_button.clicked.connect(self._on_hide_clicked)
         exit_button = QPushButton("退出程序")
         exit_button.clicked.connect(self._on_exit_clicked)
         title_row.addWidget(title_label)
         title_row.addStretch(1)
+        title_row.addWidget(self.pause_voice_button)
         title_row.addWidget(hide_button)
         title_row.addWidget(exit_button)
 
         title_bar = QFrame()
+        title_bar.setObjectName("titleBar")
         title_bar.setLayout(title_row)
-        title_bar.setStyleSheet("QFrame { border-bottom: 1px solid #D9D9D9; padding-bottom: 4px; }")
 
         subtitle_label = QLabel("半屏主界面：可快速记录规划，也可打开固定弹窗。")
-        subtitle_label.setStyleSheet("color: #4E5969;")
+        subtitle_label.setObjectName("subtleText")
 
         action_row = QHBoxLayout()
         open_plan_button = QPushButton("打开日规划弹窗")
@@ -698,21 +1179,45 @@ class MainWindow(QMainWindow):
         self.session_countdown_label = QLabel("随机会话倒计时：--:--:--")
         self.session_countdown_label.setStyleSheet("color: #165DFF;")
 
+        quick_card = QFrame()
+        quick_card.setObjectName("card")
+        quick_card_layout = QVBoxLayout()
+        quick_card_layout.setContentsMargins(14, 12, 14, 12)
+        quick_card_layout.setSpacing(10)
+        quick_card_layout.addWidget(editor_title)
+        quick_card_layout.addLayout(quick_row)
+        quick_card.setLayout(quick_card_layout)
+
+        today_card = QFrame()
+        today_card.setObjectName("card")
+        today_card_layout = QVBoxLayout()
+        today_card_layout.setContentsMargins(14, 12, 14, 12)
+        today_card_layout.setSpacing(10)
+        today_card_layout.addWidget(today_title)
+        today_card_layout.addWidget(self.today_plan_list)
+        today_card_layout.addLayout(today_action_row)
+        today_card_layout.addWidget(save_today_button)
+        today_card.setLayout(today_card_layout)
+
+        reminder_card = QFrame()
+        reminder_card.setObjectName("card")
+        reminder_layout = QVBoxLayout()
+        reminder_layout.setContentsMargins(14, 12, 14, 12)
+        reminder_layout.setSpacing(10)
+        reminder_layout.addWidget(control_title)
+        reminder_layout.addLayout(control_row_1)
+        reminder_layout.addLayout(control_row_2)
+        reminder_layout.addLayout(control_row_3)
+        reminder_layout.addWidget(self.session_countdown_label)
+        reminder_layout.addWidget(self.status_label)
+        reminder_card.setLayout(reminder_layout)
+
         layout.addWidget(title_bar)
         layout.addWidget(subtitle_label)
         layout.addLayout(action_row)
-        layout.addWidget(editor_title)
-        layout.addLayout(quick_row)
-        layout.addWidget(today_title)
-        layout.addWidget(self.today_plan_list)
-        layout.addLayout(today_action_row)
-        layout.addWidget(save_today_button)
-        layout.addWidget(control_title)
-        layout.addLayout(control_row_1)
-        layout.addLayout(control_row_2)
-        layout.addLayout(control_row_3)
-        layout.addWidget(self.session_countdown_label)
-        layout.addWidget(self.status_label)
+        layout.addWidget(quick_card)
+        layout.addWidget(today_card)
+        layout.addWidget(reminder_card)
         central.setLayout(layout)
         self.apply_ui_preferences(save=False)
         self._refresh_today_plan_list()
@@ -807,18 +1312,49 @@ class MainWindow(QMainWindow):
         except Exception as error:
             append_runtime_log(f"保存 UI 配置失败：{error}")
 
+    def _resolve_effective_palette(self, palette_key: str, mode: str, pure_black: bool) -> dict[str, str]:
+        palette_meta = _theme_palettes().get(palette_key, _theme_palettes()["sky_blue"])
+        palette = dict(palette_meta["dark" if mode == "dark" else "light"])
+        if mode == "dark" and pure_black:
+            palette["bg"] = "#000000"
+            palette["card"] = "#111111"
+            palette["input_bg"] = "#171717"
+            palette["chip_bg"] = "#1B1B1B"
+            palette["border"] = "#2B2B2B"
+        return palette
+
     def apply_ui_preferences(self, save: bool = False) -> None:
         """从 config.ui 应用颜色/字体/字号。"""
         ui_cfg = self._config.setdefault("ui", {})
-        self._importance_colors = _normalize_importance_colors(ui_cfg.get("importance_colors"))
+        palette_key = str(ui_cfg.get("palette", "sky_blue")).strip() or "sky_blue"
+        if palette_key not in _theme_palettes():
+            palette_key = "sky_blue"
+        ui_cfg["palette"] = palette_key
+
+        mode = str(ui_cfg.get("mode", "light")).strip() or "light"
+        if mode not in {"auto", "light", "dark"}:
+            mode = "light"
+        ui_cfg["mode"] = mode
+        resolved_mode = _resolve_theme_mode(mode)
+
+        default_importance = _theme_palettes()[palette_key]["importance"]
+        merged_importance = dict(default_importance)
+        merged_importance.update(_normalize_importance_colors(ui_cfg.get("importance_colors")))
+        self._importance_colors = merged_importance
         ui_cfg["importance_colors"] = {str(k): v for k, v in self._importance_colors.items()}
 
         family = str(ui_cfg.get("font_family", "")).strip()
-        size = int(ui_cfg.get("font_size", 12))
-        if size < 10:
-            size = 10
-        if size > 30:
-            size = 30
+        # 兼容历史配置：如果缺少 font_scale，回退按 font_size 估算。
+        scale = int(ui_cfg.get("font_scale", 0))
+        if scale <= 0:
+            legacy_size = int(ui_cfg.get("font_size", 12))
+            scale = int(round((legacy_size / 12) * 100))
+        if scale < 90:
+            scale = 90
+        if scale > 130:
+            scale = 130
+        ui_cfg["font_scale"] = scale
+        size = int(round(12 * scale / 100))
         ui_cfg["font_size"] = size
 
         font = QFont(family if family else self.font().family(), size)
@@ -830,12 +1366,94 @@ class MainWindow(QMainWindow):
         self.quick_plan_input.setFont(font)
         self.session_countdown_label.setFont(font)
         self.status_label.setFont(font)
+        effective_palette = self._resolve_effective_palette(
+            palette_key=palette_key,
+            mode=resolved_mode,
+            pure_black=bool(ui_cfg.get("pure_black", False)),
+        )
+        self.setStyleSheet(
+            self._build_theme_stylesheet(
+                palette=effective_palette,
+            )
+        )
+        if hasattr(self, "_controller") and self._controller is not None:
+            self._controller.apply_mini_widget_theme(effective_palette, resolved_mode, font)
 
         for idx in range(self.today_plan_list.count()):
             self._apply_today_item_style(self.today_plan_list.item(idx))
 
         if save:
             self._persist_ui_preferences()
+
+    def _build_theme_stylesheet(self, palette: dict[str, str]) -> str:
+        return f"""
+QWidget#root {{
+    background: {palette['bg']};
+    color: {palette['text']};
+}}
+QFrame#titleBar {{
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid {palette['border']};
+    padding-bottom: 4px;
+}}
+QFrame#card {{
+    background: {palette['card']};
+    border: 1px solid {palette['border']};
+    border-radius: 16px;
+}}
+QLabel#subtleText {{
+    color: {palette['subtext']};
+}}
+QPushButton {{
+    background: {palette['primary']};
+    color: white;
+    border: none;
+    border-radius: 12px;
+    padding: 8px 14px;
+    font-weight: 600;
+}}
+QPushButton:hover {{
+    background: {palette['primary_hover']};
+}}
+QPushButton#pauseButton {{
+    background: #E74C3C;
+    color: white;
+    border-radius: 12px;
+    padding: 6px 12px;
+}}
+QPushButton#pauseButton:hover {{
+    background: #D63E2E;
+}}
+QPushButton#pauseButtonMini {{
+    background: #E74C3C;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    padding: 2px 4px;
+}}
+QPushButton#pauseButtonMini:hover {{
+    background: #D63E2E;
+}}
+QLineEdit, QTextEdit, QListWidget, QSpinBox, QComboBox, QFontComboBox {{
+    background: {palette['input_bg']};
+    border: 1px solid {palette['border']};
+    border-radius: 10px;
+    padding: 6px;
+}}
+QCheckBox {{
+    spacing: 8px;
+}}
+QListWidget::item {{
+    border-radius: 8px;
+    background: {palette['chip_bg']};
+    margin: 3px 0;
+    padding: 6px;
+}}
+QListWidget::item:selected {{
+    background: {palette['border']};
+}}
+"""
 
     def _on_today_item_changed(self, item: QListWidgetItem) -> None:
         payload = item.data(Qt.UserRole)
@@ -868,6 +1486,15 @@ class MainWindow(QMainWindow):
             return
         self.today_plan_list.takeItem(row)
         self._set_status("已删除选中规划。")
+
+    def _on_toggle_voice_pause(self) -> None:
+        if self._controller is None:
+            QMessageBox.information(self, "提示", "控制器尚未准备好，请稍后重试。")
+            return
+        self._controller.toggle_voice_pause()
+
+    def set_voice_pause_ui(self, paused: bool) -> None:
+        self.pause_voice_button.setText("🔺语音继续" if paused else "🔺语音暂停")
 
     def _today_item_sort_key(self, item: QListWidgetItem) -> tuple[int, int, str]:
         payload = item.data(Qt.UserRole) if isinstance(item.data(Qt.UserRole), dict) else {}
@@ -1052,6 +1679,7 @@ class GuiController(QObject):
     morning_plan_signal = pyqtSignal()
     evening_log_signal = pyqtSignal()
     alert_signal = pyqtSignal(str)
+    random_session_end_signal = pyqtSignal(str)
 
     def __init__(self, window: MainWindow, app: QApplication, config: dict) -> None:
         super().__init__()
@@ -1059,19 +1687,34 @@ class GuiController(QObject):
         self._app = app
         self._config = config
         self._scheduler = None
+        self._active_session_id: str | None = None
         self._tray_countdown_updater: Callable[[str], None] | None = None
         self._countdown_timer = QTimer(self)
         self._countdown_timer.setInterval(1000)
         self._countdown_timer.timeout.connect(self._refresh_countdown)
         self._alert_active = False
-        self._mini_widget = MiniTimerWidget(on_restore=self._restore_main_from_mini)
+        self._mini_widget = MiniTimerWidget(
+            on_restore=self._restore_main_from_mini,
+            on_toggle_pause=self.toggle_voice_pause,
+            on_open_stats=self._open_reminder_stats_panel,
+        )
         self._window.bind_controller(self)
+        ui_cfg = self._config.get("ui", {})
+        palette_key = str(ui_cfg.get("palette", "sky_blue"))
+        mode = _resolve_theme_mode(str(ui_cfg.get("mode", "light")))
+        palette = self._window._resolve_effective_palette(
+            palette_key=palette_key,
+            mode=mode,
+            pure_black=bool(ui_cfg.get("pure_black", False)),
+        )
+        self._mini_widget.apply_theme(palette, mode, self._window.font())
 
         self.toggle_signal.connect(self._window.toggle_visibility)
         self.exit_signal.connect(self._on_exit_requested)
         self.morning_plan_signal.connect(self._on_morning_plan_requested)
         self.evening_log_signal.connect(self._on_evening_log_requested)
         self.alert_signal.connect(self._on_alert_requested)
+        self.random_session_end_signal.connect(self._on_random_session_end_requested)
 
     def bind_runtime(self, scheduler_bridge, countdown_updater: Callable[[str], None]) -> None:
         """绑定运行时对象（scheduler + tray 倒计时更新）。"""
@@ -1079,6 +1722,10 @@ class GuiController(QObject):
         self._tray_countdown_updater = countdown_updater
         if not self._countdown_timer.isActive():
             self._countdown_timer.start()
+        self._sync_pause_ui()
+
+    def apply_mini_widget_theme(self, palette: dict[str, str], mode: str, font: QFont) -> None:
+        self._mini_widget.apply_theme(palette, mode, font)
 
     def request_toggle(self) -> None:
         """供托盘线程调用：请求切换界面。"""
@@ -1104,6 +1751,35 @@ class GuiController(QObject):
 
     def request_alert(self, source: str) -> None:
         self.alert_signal.emit(source)
+
+    def request_random_session_end(self, reason: str) -> None:
+        """供调度线程通知：随机会话自动结束。"""
+        self.random_session_end_signal.emit(reason)
+
+    def toggle_voice_pause(self) -> None:
+        """暂停/继续语音提醒（随机提醒流）。"""
+        if self._scheduler is None:
+            QMessageBox.information(self._window, "提示", "调度器尚未初始化。")
+            return
+
+        if self._scheduler.is_random_sound_paused():
+            self._scheduler.resume_random_sound()
+            self._config.setdefault("random_sound", {})["paused"] = False
+            self._window._set_status("语音提醒已继续。")
+            append_runtime_log("用户点击继续语音提醒。")
+        else:
+            self._scheduler.pause_random_sound()
+            self._config.setdefault("random_sound", {})["paused"] = True
+            self._window._set_status("语音提醒已暂停。")
+            append_runtime_log("用户点击暂停语音提醒。")
+        self._sync_pause_ui()
+
+    def _sync_pause_ui(self) -> None:
+        paused = False
+        if self._scheduler is not None:
+            paused = self._scheduler.is_random_sound_paused()
+        self._window.set_voice_pause_ui(paused)
+        self._mini_widget.set_pause_state(paused)
 
     def _on_morning_plan_requested(self) -> None:
         dialog = PlanDialog(self._window)
@@ -1132,11 +1808,28 @@ class GuiController(QObject):
         finally:
             self._alert_active = False
 
+    def _on_random_session_end_requested(self, reason: str) -> None:
+        """处理随机会话自动结束事件。"""
+        self._finish_active_random_session(reason or "auto_end")
+        self._config.setdefault("random_sound", {})["enabled"] = False
+        self._config.setdefault("random_sound", {})["paused"] = False
+        self._window.random_enabled_checkbox.setChecked(False)
+        self.random_enabled_state_hint(False)
+        self._sync_pause_ui()
+        append_runtime_log("随机会话已自动结束。")
+
     def _refresh_countdown(self) -> None:
         if self._scheduler is None or self._tray_countdown_updater is None:
             return
 
         try:
+            if self._scheduler.is_random_sound_paused():
+                self._window.set_session_countdown_text("已暂停")
+                self._mini_widget.update_countdown("已暂停")
+                self._tray_countdown_updater("")
+                self._sync_pause_ui()
+                return
+
             session_remaining = self._scheduler.get_random_session_remaining_seconds()
             if session_remaining is None:
                 session_text = "无限制"
@@ -1168,6 +1861,7 @@ class GuiController(QObject):
 
     def _on_exit_requested(self) -> None:
         """在 Qt 主线程中安全退出。"""
+        self._finish_active_random_session("interrupted")
         self._countdown_timer.stop()
         self._mini_widget.hide()
         self._window.request_close()
@@ -1189,6 +1883,9 @@ class GuiController(QObject):
         random_cfg["min_interval_minutes"] = min_interval
         random_cfg["max_interval_minutes"] = max_interval
         random_cfg["session_duration_minutes"] = session_duration_minutes
+        if not random_enabled:
+            random_cfg["paused"] = False
+            self._finish_active_random_session("manual_stop")
 
         try:
             config_path = save_config(self._config)
@@ -1198,6 +1895,7 @@ class GuiController(QObject):
 
         if self._scheduler is not None:
             self._scheduler.reload_config(self._config)
+        self._sync_pause_ui()
 
         self._window._set_status(
             f"设置已生效：随机提醒={'开' if random_enabled else '关'}，间隔 {min_interval}-{max_interval} 分钟，会话 {session_duration_minutes} 分钟。"
@@ -1211,10 +1909,22 @@ class GuiController(QObject):
             QMessageBox.information(self._window, "提示", "调度器尚未初始化。")
             return
 
+        if self._active_session_id and self._scheduler.is_random_sound_running():
+            self.random_enabled_state_hint(True)
+            return
+
         self._scheduler.start_random_sound()
         self._config.setdefault("random_sound", {})["enabled"] = True
+        self._config.setdefault("random_sound", {})["paused"] = False
         self._window.random_enabled_checkbox.setChecked(True)
+        target_minutes = int(self._config.get("random_sound", {}).get("session_duration_minutes", 0) or 0)
+        try:
+            session_id, _ = start_random_session(target_minutes=target_minutes, start_time=datetime.now())
+            self._active_session_id = session_id
+        except Exception as error:
+            append_runtime_log(f"开始会话记录失败：{error}")
         self.random_enabled_state_hint(True)
+        self._sync_pause_ui()
         append_runtime_log("用户手动开启随机提醒。")
 
     def stop_random_reminder(self) -> None:
@@ -1224,9 +1934,12 @@ class GuiController(QObject):
             return
 
         self._scheduler.stop_random_sound()
+        self._finish_active_random_session("manual_stop")
         self._config.setdefault("random_sound", {})["enabled"] = False
+        self._config.setdefault("random_sound", {})["paused"] = False
         self._window.random_enabled_checkbox.setChecked(False)
         self.random_enabled_state_hint(False)
+        self._sync_pause_ui()
         append_runtime_log("用户手动停止随机提醒。")
 
     def random_enabled_state_hint(self, enabled: bool) -> None:
@@ -1239,3 +1952,23 @@ class GuiController(QObject):
         self._window.show()
         self._window.raise_()
         self._window.activateWindow()
+
+    def _open_reminder_stats_panel(self) -> None:
+        """从悬浮小组件打开会话统计轻量面板。"""
+        dialog = SessionStatsPanelDialog(self._window)
+        dialog.exec_()
+
+    def _finish_active_random_session(self, reason: str) -> None:
+        """结束当前活跃会话并落盘；没有活跃会话则忽略。"""
+        if not self._active_session_id:
+            return
+        try:
+            end_random_session(
+                session_id=self._active_session_id,
+                end_reason=reason,
+                end_time=datetime.now(),
+            )
+        except Exception as error:
+            append_runtime_log(f"结束会话记录失败：{error}")
+        finally:
+            self._active_session_id = None

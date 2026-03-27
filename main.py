@@ -55,6 +55,7 @@ def main():
         on_morning_plan=controller.request_open_morning_plan,
         on_evening_log=controller.request_open_evening_log,
         on_alert=controller.request_alert,
+        on_random_session_end=controller.request_random_session_end,
     )
     scheduler_bridge.start()
     controller.bind_runtime(scheduler_bridge=scheduler_bridge, countdown_updater=tray_app.update_countdown)

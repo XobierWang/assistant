@@ -327,3 +327,172 @@ def list_recent_log_dates(limit: int = 14) -> list[str]:
     _, daily_log_dir, _ = _ensure_data_directories()
     files = sorted(daily_log_dir.glob("*.json"), key=lambda p: p.name, reverse=True)
     return [p.stem for p in files[:limit]]
+
+
+def _ensure_reminder_sessions_directory() -> Path:
+    """确保 data/reminder_sessions 目录存在。"""
+    reminder_sessions_dir = _get_project_root() / "data" / "reminder_sessions"
+    reminder_sessions_dir.mkdir(parents=True, exist_ok=True)
+    return reminder_sessions_dir
+
+
+def _build_session_summary(sessions: list[dict]) -> dict:
+    """根据会话列表计算当日汇总。"""
+    session_count = len(sessions)
+    elapsed_values: list[int] = []
+    target_values: list[int] = []
+    last_end_time = ""
+    for session in sessions:
+        elapsed_seconds = session.get("elapsed_seconds")
+        if isinstance(elapsed_seconds, int) and elapsed_seconds >= 0:
+            elapsed_values.append(elapsed_seconds)
+        target_minutes = session.get("target_minutes")
+        if isinstance(target_minutes, int) and target_minutes > 0:
+            target_values.append(target_minutes)
+        end_time = str(session.get("end_time", "")).strip()
+        if end_time:
+            last_end_time = end_time
+
+    total_elapsed_seconds = sum(elapsed_values)
+    total_target_seconds = sum(v * 60 for v in target_values)
+    avg_elapsed_seconds = int(total_elapsed_seconds / session_count) if session_count > 0 else 0
+    target_minutes = target_values[-1] if target_values else 0
+    completion_rate = 0.0
+    if total_target_seconds > 0:
+        completion_rate = round(total_elapsed_seconds / total_target_seconds, 4)
+
+    return {
+        "session_count": session_count,
+        "target_minutes": target_minutes,
+        "total_target_seconds": total_target_seconds,
+        "total_elapsed_seconds": total_elapsed_seconds,
+        "avg_elapsed_seconds": avg_elapsed_seconds,
+        "completion_rate": completion_rate,
+        "last_end_time": last_end_time,
+    }
+
+
+def _session_file_path_for_date(date_text: str) -> Path:
+    reminder_sessions_dir = _ensure_reminder_sessions_directory()
+    return reminder_sessions_dir / f"{date_text}.json"
+
+
+def start_random_session(target_minutes: int, start_time: datetime | None = None) -> tuple[str, Path]:
+    """开始一个随机提醒会话，写入运行中记录并返回会话 ID。"""
+    current_time = start_time or datetime.now()
+    date_text = current_time.date().isoformat()
+    start_time_text = current_time.strftime("%Y-%m-%d %H:%M:%S")
+    session_id = f"sess_{date_text}_{current_time.strftime('%H%M%S_%f')}"
+    file_path = _session_file_path_for_date(date_text)
+    _, _, backup_dir = _ensure_data_directories()
+    existing_data = _read_json_file(file_path)
+
+    if existing_data is None:
+        document = {
+            "date": date_text,
+            "summary": {},
+            "sessions": [],
+            "ext": {},
+        }
+    else:
+        document = dict(existing_data)
+        document.setdefault("date", date_text)
+        document.setdefault("summary", {})
+        document.setdefault("sessions", [])
+        document.setdefault("ext", {})
+
+    sessions = document.get("sessions")
+    if not isinstance(sessions, list):
+        sessions = []
+
+    try:
+        safe_target_minutes = int(target_minutes)
+    except (TypeError, ValueError):
+        safe_target_minutes = 0
+    if safe_target_minutes < 0:
+        safe_target_minutes = 0
+    sessions.append(
+        {
+            "session_id": session_id,
+            "start_time": start_time_text,
+            "end_time": "",
+            "target_minutes": safe_target_minutes,
+            "elapsed_seconds": 0,
+            "end_reason": "running",
+            "status": "running",
+        }
+    )
+    document["sessions"] = sessions
+    document["summary"] = _build_session_summary(sessions)
+
+    _backup_existing_file(file_path, backup_dir)
+    with file_path.open("w", encoding="utf-8") as file:
+        json.dump(document, file, ensure_ascii=False, indent=2)
+    return session_id, file_path
+
+
+def end_random_session(session_id: str, end_reason: str, end_time: datetime | None = None) -> Path | None:
+    """结束指定会话，计算实际时长并更新当日汇总。"""
+    parts = str(session_id).split("_")
+    if len(parts) < 4:
+        return None
+    date_text = parts[1]
+    file_path = _session_file_path_for_date(date_text)
+    existing_data = _read_json_file(file_path)
+    if existing_data is None:
+        return None
+
+    document = dict(existing_data)
+    sessions = document.get("sessions")
+    if not isinstance(sessions, list):
+        return None
+
+    current_time = end_time or datetime.now()
+    end_time_text = current_time.strftime("%Y-%m-%d %H:%M:%S")
+    updated = False
+    for session in sessions:
+        if not isinstance(session, dict):
+            continue
+        if str(session.get("session_id", "")).strip() != session_id:
+            continue
+        if str(session.get("status", "")).strip() == "ended":
+            return file_path
+        start_time_text = str(session.get("start_time", "")).strip()
+        elapsed_seconds = 0
+        try:
+            start_dt = datetime.strptime(start_time_text, "%Y-%m-%d %H:%M:%S")
+            elapsed_seconds = int((current_time - start_dt).total_seconds())
+            if elapsed_seconds < 0:
+                elapsed_seconds = 0
+        except ValueError:
+            elapsed_seconds = 0
+        session["end_time"] = end_time_text
+        session["elapsed_seconds"] = elapsed_seconds
+        session["end_reason"] = str(end_reason).strip() or "manual_stop"
+        session["status"] = "ended"
+        updated = True
+        break
+
+    if not updated:
+        return None
+
+    document["sessions"] = sessions
+    document["summary"] = _build_session_summary(sessions)
+    _, _, backup_dir = _ensure_data_directories()
+    _backup_existing_file(file_path, backup_dir)
+    with file_path.open("w", encoding="utf-8") as file:
+        json.dump(document, file, ensure_ascii=False, indent=2)
+    return file_path
+
+
+def load_session_stats_for_date(target_date: str) -> dict | None:
+    """读取指定日期的会话统计。"""
+    file_path = _session_file_path_for_date(target_date)
+    return _read_json_file(file_path)
+
+
+def list_recent_session_stat_dates(limit: int = 90) -> list[str]:
+    """列出最近的会话统计日期（新到旧）。"""
+    reminder_sessions_dir = _ensure_reminder_sessions_directory()
+    files = sorted(reminder_sessions_dir.glob("*.json"), key=lambda p: p.name, reverse=True)
+    return [p.stem for p in files[:limit]]
